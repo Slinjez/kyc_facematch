@@ -12,6 +12,11 @@
         }
         non-2xx { detail: str }
 
+    POST /v1/detect   header x-api-key
+        multipart/form-data: image (one file)
+        200 { model: str, face_found: bool, face_complete: bool, faces: int, warnings: [str] }
+            face_complete: the largest face is wholly inside the photo, not cut off at an edge
+
     GET /health       no auth; 200 once the model is loaded
 
 Bands: strong | possible | weak | no_match, plus no_face when a face is missing.
@@ -54,6 +59,9 @@ PORT = int(os.environ.get("FACE_SERVICE_PORT", "8100"))
 MAX_FILE_BYTES = int(os.environ.get("FACE_SERVICE_MAX_FILE_MB", "15")) * 1024 * 1024
 MAX_REFERENCES = int(os.environ.get("FACE_SERVICE_MAX_REFERENCES", "10"))
 BUSY_WAIT_SECONDS = float(os.environ.get("FACE_SERVICE_BUSY_WAIT_SECONDS", "45"))
+# /v1/detect: how close (fraction of width/height) the face may come to an edge
+# before it counts as cut off.
+FRAME_MARGIN = float(os.environ.get("FACE_SERVICE_FRAME_MARGIN", "0.01"))
 
 log = logging.getLogger("face-service")
 
@@ -121,6 +129,51 @@ def verify(
         return _compare(_state["matcher"], selfie, selfie_bytes, references, reference_ids, reference_bytes)
     finally:
         _inference_lock.release()
+
+
+@app.post("/v1/detect", dependencies=[Depends(require_api_key)])
+def detect(image: UploadFile = File(...)):
+    """Is there a face in this photo? Used to reject a selfie of a cup, a wall or a blank frame at upload."""
+    data = read_upload(image, "image")
+    if not _inference_lock.acquire(timeout=BUSY_WAIT_SECONDS):
+        raise HTTPException(status_code=503, detail="busy")
+    try:
+        matcher: FaceMatcher = _state["matcher"]
+        try:
+            detected = matcher.detect_bytes(data, image.content_type)
+        except ImageDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"image is {exc}")
+        warnings = list(detected.warnings)
+        face_complete = False
+        if detected.faces:
+            face = matcher.reference_face(detected)
+            warnings += matcher.quality_warnings(face, "selfie")
+            face_complete = face_inside_frame(face, detected.image)
+            if not face_complete:
+                warnings.append("Only part of the face is in the photo (cut off at an edge).")
+        return {
+            "model": matcher.model,
+            "face_found": bool(detected.faces),
+            "face_complete": face_complete,
+            "faces": len(detected.faces),
+            "warnings": warnings,
+        }
+    finally:
+        _inference_lock.release()
+
+
+def face_inside_frame(face, image) -> bool:
+    """The whole face box, plus a small margin, is inside the photo.
+
+    The detector still finds a face that runs off the edge of the frame (half
+    a face, chin or forehead cut off) and gives it a box that reaches or passes
+    the edge - that is what this rejects.
+    """
+    height, width = image.shape[:2]
+    x1, y1, x2, y2 = (float(v) for v in face.bbox)
+    margin_x = width * FRAME_MARGIN
+    margin_y = height * FRAME_MARGIN
+    return x1 >= margin_x and y1 >= margin_y and x2 <= width - margin_x and y2 <= height - margin_y
 
 
 def _compare(matcher: FaceMatcher, selfie, selfie_bytes, references, reference_ids, reference_bytes) -> dict:
