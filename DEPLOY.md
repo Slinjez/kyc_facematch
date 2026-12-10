@@ -20,6 +20,8 @@ face-service/
   .env.example             configuration template
   DEPLOY.md                this guide
   deploy/windows/install-service.ps1
+  deploy/windows/face-service.xml       Windows service settings
+  deploy/windows/winsw/WinSW-x64.exe    WinSW v2.12.0 (MIT), runs the service
   deploy/linux/install.sh
   deploy/linux/face-service.service
 ```
@@ -64,11 +66,12 @@ You can pass these options (the defaults are shown):
 
 The installer:
 
-1. copies the code to the install folder
-2. creates `.venv` and installs the packages
-3. creates `.env` with `FACE_MODEL_DIR` set to `<install folder>\insightface`, and limits read access to administrators and SYSTEM
-4. registers the startup task **KYC face-service**, which runs as SYSTEM, restarts after a failure and has no time limit
-5. starts the task and waits for `/health` to answer
+1. stops any running copy, and removes the scheduled task **KYC face-service** if an earlier version created one
+2. copies the code to the install folder
+3. creates `.venv` and installs the packages. On later runs it reinstalls them only if `requirements.txt` changed.
+4. creates `.env` with `FACE_MODEL_DIR` set to `<install folder>\insightface`, and limits read access to administrators and SYSTEM
+5. installs the Windows service **face-service** (display name *KYC face-service*). It runs as LocalSystem, starts automatically on boot and restarts itself after a crash.
+6. starts the service and waits for `/health` to answer
 
 On the first run, the installer opens `.env` in Notepad and stops, because the API key is still empty:
 
@@ -76,24 +79,33 @@ On the first run, the installer opens `.env` in Notepad and stops, because the A
 2. Save the file.
 3. Run the installer again.
 
+That's the last time you run the installer, until you install a new version. From then on, manage it as a normal Windows service.
+
+**The first start downloads the model (326 MB),** which can take several minutes. If the installer gives up waiting, the service keeps running in the background, so don't run the installer again. Watch the logs instead.
+
 ### 3. Check it
 
 ```powershell
 curl.exe http://127.0.0.1:8100/health
-Get-Content D:\face-service\service.log -Tail 30
+Get-Content D:\face-service\logs\face-service.err.log -Tail 30
 ```
 
 A healthy service answers `{"status":"ok","model":"insightface/buffalo_l"}`.
 
 ### Operating it
 
+You can also use `services.msc` (look for *KYC face-service*).
+
 | Task | Command (PowerShell as administrator) |
 |---|---|
-| Status | `Get-ScheduledTaskInfo "KYC face-service"` |
-| Stop | `Stop-ScheduledTask "KYC face-service"` |
-| Start | `Start-ScheduledTask "KYC face-service"` |
-| Logs | `Get-Content D:\face-service\service.log -Tail 50 -Wait` |
-| Run in the foreground to see errors | Stop the task first, then: `cd D:\face-service; .\.venv\Scripts\python.exe app.py` |
+| Status | `Get-Service face-service` |
+| Stop / start / restart | `Stop-Service face-service` / `Start-Service face-service` / `Restart-Service face-service` |
+| Service log (startup, requests, errors) | `Get-Content D:\face-service\logs\face-service.err.log -Tail 50 -Wait` |
+| Model download messages | `Get-Content D:\face-service\logs\face-service.out.log -Tail 50` |
+| Run in the foreground to see errors | `Stop-Service face-service; cd D:\face-service; .\.venv\Scripts\python.exe -u app.py` (press Ctrl+C to stop it, then `Start-Service face-service`) |
+| Remove the service | `Stop-Service face-service; D:\face-service\face-service.exe uninstall` |
+
+The log files rotate at 10 MB, and the last 8 are kept.
 
 ---
 
@@ -221,12 +233,13 @@ To roll back, run the previous package's installer.
 
 | What you see | Cause and fix |
 |---|---|
-| KYC shows *"The face-match service is not reachable right now"* | Nothing is listening on the port. The service isn't running or crashed on start. Check the log (`service.log` or `journalctl`), or run it in the foreground (see *Operating it*). |
+| KYC shows *"The face-match service is not reachable right now"* | Nothing is listening on the port. The service isn't running or crashed on start. Check the log (`logs\face-service.err.log` on Windows, `journalctl` on Linux), or run it in the foreground (see *Operating it*). |
 | Log: `FACE_SERVICE_API_KEY is not set` | Set the key in `.env` and restart. |
 | KYC shows an authentication or configuration error (HTTP 401) | The API keys don't match. Compare the two `.env` files, and look for stray spaces or quotes. |
 | Log stops at the model download, or shows a connection error | The server can't reach GitHub. See [Installing without internet access](#installing-without-internet-access). |
 | `ModuleNotFoundError: No module named 'cv2'` (or `fastapi`, and so on) | The command used the system Python instead of the venv. Use `.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on Linux. |
 | `libGL.so.1: cannot open shared object file` (Linux) | Install `libgl1 libglib2.0-0` (Debian/Ubuntu) or `mesa-libGL` (RHEL). |
-| `address already in use` / `[Errno 10048]` | Another copy is already running, often a manual run next to the task. Stop one of them. |
+| `address already in use` / `[Errno 10048]` | Another copy is already running, often a manual run next to the service. Stop one of them. Running the installer stops any copy that holds the port. |
 | KYC shows *"took too long to respond"* | The CPU is overloaded, or a comparison has too many or very large images. Lower the number of references, or give the server more CPU. |
-| Windows: `Register-ScheduledTask: Cannot create a file when that file already exists` | Only happens if you register the task by hand. The installer removes the old task and registers it again. |
+| Windows: `WinSW not found` | The package is missing `deploy\windows\winsw\WinSW-x64.exe`. Download WinSW-x64.exe v2.12.0 from github.com/winsw/winsw/releases and put it there. |
+| Windows: the service starts, then stops again | Run it in the foreground (see *Operating it*) to see the error. |

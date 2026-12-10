@@ -1,0 +1,29 @@
+<!--
+  WinSW v2 configuration for the KYC face-service Windows service.
+  install-service.ps1 copies this next to face-service.exe (WinSW) in the install
+  folder. %BASE% is that folder, so the file needs no paths of its own.
+-->
+<service>
+  <id>face-service</id>
+  <name>KYC face-service</name>
+  <description>Face match API for the KYC admin (http://127.0.0.1:8100). Runs app.py from the install folder.</description>
+
+  <executable>%BASE%\.venv\Scripts\python.exe</executable>
+  <!-- -u: unbuffered, so the logs show output as it happens (including the model download). -->
+  <arguments>-u "%BASE%\app.py"</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+
+  <!-- face-service.err.log: the service's own log. face-service.out.log: model download messages. -->
+  <logpath>%BASE%\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>

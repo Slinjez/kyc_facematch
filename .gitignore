@@ -19,6 +19,9 @@ models/
 # Logs
 *.log
 
+# WinSW binary - downloaded, not committed (see build.ps1)
+deploy/windows/winsw/*.exe
+
 # Build output (build.ps1)
 dist/
 *.zip

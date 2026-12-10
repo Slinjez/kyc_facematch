@@ -14,6 +14,7 @@ Set-Location $PSScriptRoot
 $files = @(
     "app.py", "core.py", "facematch.py", "requirements.txt", ".env.example", "DEPLOY.md",
     "deploy/windows/install-service.ps1",
+    "deploy/windows/face-service.xml",
     "deploy/linux/install.sh",
     "deploy/linux/face-service.service"
 )
@@ -22,8 +23,15 @@ $files = @(
 & .\.venv\Scripts\python.exe -m py_compile app.py core.py facematch.py
 if ($LASTEXITCODE -ne 0) { throw "py_compile failed." }
 
+# WinSW hosts the Windows service. It is not committed (third-party binary): download
+# WinSW-x64.exe v2.12.0 from https://github.com/winsw/winsw/releases/tag/v2.12.0 into deploy\windows\winsw\.
+$winsw = "deploy/windows/winsw/WinSW-x64.exe"
+if (-not (Test-Path $winsw)) { throw "$winsw is missing - download WinSW-x64.exe v2.12.0 into deploy\windows\winsw\ first." }
+$files += $winsw
+
 $version = (Get-Date -Format "yyyyMMdd") + "-" + (git rev-parse --short HEAD).Trim()
 if (git status --porcelain -- $files) { $version += "-dirty" }   # built from uncommitted changes
+if ($IncludeModel) { $version += "-with-model" }
 
 New-Item -ItemType Directory -Force dist | Out-Null
 $zipPath = Join-Path $PSScriptRoot "dist\kyc-face-service-$version.zip"
