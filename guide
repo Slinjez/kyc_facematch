@@ -15,3 +15,88 @@ CLI (ad-hoc checks)
 
 --dev run
 .venv\Scripts\python app.py
+
+----serverRun these on the server as administrator.
+
+1. Install Python 3.14 (64-bit)
+
+Get it from python.org/downloads/windows to match this machine.
+In the installer, choose "Customize installation" and tick "Install for all users", so it lands in C:\Program Files\Python314.
+Check it worked:
+
+"C:\Program Files\Python314\python.exe" --version
+2. Get the code and install the packages
+
+
+git clone https://github.com/Slinjez/kyc_facematch.git D:\face-service
+cd /d D:\face-service
+"C:\Program Files\Python314\python.exe" -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+If the server has no git, download the ZIP from the repo page and extract it to D:\face-service. I keep it outside D:\simba-kyc-ui so IIS can never serve its files.
+
+3. Configure it
+
+
+copy .env.example .env
+notepad .env
+Set these two values:
+
+
+FACE_SERVICE_API_KEY=<same value as FACE_SERVICE_API_KEY in D:\simba-kyc-ui\.env>
+FACE_MODEL_DIR=D:\face-service\insightface
+The two API keys must match exactly, or every comparison is rejected.
+
+4. Test it by hand
+
+
+.venv\Scripts\python app.py
+On first start it downloads the model (326 MB) into D:\face-service\insightface\models\buffalo_l.
+If GitHub downloads are blocked on the server, copy that folder from this machine instead: C:\Users\sthiga\.insightface\models\buffalo_l.
+When it logs face-service ready, open a second window and run curl http://127.0.0.1:8100/health. It should return OK.
+Press Ctrl+C to stop it.
+5. Make it start with the server
+
+Run this in PowerShell as administrator:
+
+
+$action   = New-ScheduledTaskAction -Execute "cmd.exe" -Argument '/c D:\face-service\.venv\Scripts\python.exe D:\face-service\app.py >> D:\face-service\service.log 2>&1' -WorkingDirectory "D:\face-service"
+$trigger  = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+Register-ScheduledTask -TaskName "KYC face-service" -Action $action -Trigger $trigger -Settings $settings -User "SYSTEM" -RunLevel Highest
+Start-ScheduledTask "KYC face-service"
+
+
+ExecutionTimeLimit 0 matters: by default Windows kills scheduled tasks after 3 days.
+Output goes to D:\face-service\service.log.
+
+I used a startup task rather than pm2 because the KYC app on this server runs under IIS, not pm2.
+6. Check it end to end
+
+Run curl http://127.0.0.1:8100/health again.
+In the admin page, open a KYC record and click Compare faces.
+The KYC .env already has FACE_MATCH_ENABLED=true, and its default service address matches, so the KYC side needs no changes.
+To update the service later:
+
+
+cd /d D:\face-service
+cd D:\simba_face_match_model\facematch
+git pull
+.venv\Scripts\python -m pip install -r requirements.txt
+schtasks /end /tn "KYC face-service"
+schtasks /run /tn "KYC face-service"
+
+
+
+--
+Unregister-ScheduledTask -TaskName "KYC face-service" -Confirm:$false
+$dir = "D:\simba_face_match_model\facematch"
+$action   = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$dir\.venv\Scripts\python.exe`" `"$dir\app.py`" >> `"$dir\service.log`" 2>&1" -WorkingDirectory $dir
+$trigger  = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+Register-ScheduledTask -TaskName "KYC face-service" -Action $action -Trigger $trigger -Settings $settings -User "SYSTEM" -RunLevel Highest
+Start-ScheduledTask "KYC face-service"
+
+.venv\Scripts\python app.py
+
+
+.venv\Scripts\python app.py

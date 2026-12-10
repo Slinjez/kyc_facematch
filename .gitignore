@@ -18,3 +18,7 @@ models/
 
 # Logs
 *.log
+
+# Build output (build.ps1)
+dist/
+*.zip

@@ -1,0 +1,24 @@
+[Unit]
+Description=KYC face-service (face match API for the KYC admin)
+After=network.target
+
+[Service]
+Type=simple
+User=faceservice
+Group=faceservice
+WorkingDirectory=/opt/face-service
+# app.py reads /opt/face-service/.env itself.
+ExecStart=/opt/face-service/.venv/bin/python /opt/face-service/app.py
+Restart=always
+RestartSec=10
+# First start downloads the 326 MB model.
+TimeoutStartSec=600
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/face-service/insightface /opt/face-service/output
+
+[Install]
+WantedBy=multi-user.target
