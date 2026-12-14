@@ -6,7 +6,9 @@ The service is hosted by WinSW (deploy\windows\winsw\WinSW-x64.exe, v2.12.0).
 Run once, in PowerShell as administrator, from the extracted package:
 
     powershell -ExecutionPolicy Bypass -File .\deploy\windows\install-service.ps1
-    powershell -ExecutionPolicy Bypass -File .\deploy\windows\install-service.ps1 -InstallDir D:\face-service -Python "C:\Program Files\Python314\python.exe"
+    powershell -ExecutionPolicy Bypass -File .\deploy\windows\install-service.ps1 -InstallDir D:\face-service -Python "C:\Python314\python.exe"
+
+It finds Python 3.14 (64-bit) by itself; -Python is only needed to pick a specific one.
 
 After that, manage it like any Windows service (Start-Service / Stop-Service /
 Restart-Service face-service, or services.msc). Run this script again only to
@@ -15,7 +17,8 @@ reinstalls packages only when requirements.txt changed.
 #>
 param(
     [string]$InstallDir = "D:\face-service",
-    [string]$Python = "C:\Program Files\Python314\python.exe",
+    # Blank: find Python 3.14 (64-bit) through the py launcher and the usual install folders.
+    [string]$Python = "",
     [string]$WinSW = (Join-Path $PSScriptRoot "winsw\WinSW-x64.exe")
 )
 
@@ -27,9 +30,33 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw "Run this from PowerShell opened as administrator."
 }
-if (-not (Test-Path $Python)) {
-    throw "Python not found at $Python. Install Python 3.14 (64-bit, for all users) or pass -Python <path to python.exe>."
+function Test-Python314([string]$exe) {
+    if (-not $exe -or -not (Test-Path $exe)) { return $false }
+    # No quotes inside the code: Windows PowerShell mangles them when calling programs.
+    $ok = & $exe -c "import sys; print(sys.version_info[:2] == (3, 14) and sys.maxsize > 2**32)" 2>$null
+    return $ok -eq "True"
 }
+if ($Python) {
+    if (-not (Test-Python314 $Python)) { throw "$Python is not a 64-bit Python 3.14." }
+} else {
+    $candidates = @(
+        "$env:ProgramFiles\Python314\python.exe",
+        "C:\Python314\python.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe"
+    )
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        $candidates = @((& py -3.14 -c "import sys; print(sys.executable)" 2>$null)) + $candidates
+    }
+    $candidates += @(Get-Command python.exe -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+    $Python = $candidates | Where-Object { Test-Python314 $_ } | Select-Object -First 1
+    if (-not $Python) {
+        throw "Python 3.14 (64-bit) not found. Install it from python.org (Customize installation > Install for all users), or pass -Python <path to python.exe>."
+    }
+}
+if ($Python -like "$env:USERPROFILE\*") {
+    Write-Warning "Using $Python, which is installed for this user only. The service keeps working, but it breaks if this user profile is removed - prefer Python installed for all users."
+}
+Write-Host "Using Python at $Python"
 if (-not (Test-Path $WinSW)) {
     throw "WinSW not found at $WinSW. Download WinSW-x64.exe v2.12.0 from https://github.com/winsw/winsw/releases/tag/v2.12.0 and put it there (or pass -WinSW <path>)."
 }
@@ -99,12 +126,25 @@ if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $reqHash)) {
     Set-Content -Path $stamp -Value $reqHash -Encoding ascii
 }
 
-# 4. Configuration.
-if (-not (Test-Path $envFile)) {
-    $modelDir = Join-Path $InstallDir "insightface"
-    (Get-Content (Join-Path $InstallDir ".env.example")) -replace '^FACE_MODEL_DIR=.*$', "FACE_MODEL_DIR=$modelDir" |
-        Set-Content -Encoding utf8 $envFile
-    Write-Host "Created $envFile (FACE_MODEL_DIR=$modelDir)."
+# 4. Configuration. A .env shipped in the package (build.ps1 -IncludeEnv) is used when
+# this server has none yet, or has one without an API key; otherwise .env is kept.
+$keyPattern = '^FACE_SERVICE_API_KEY=\s*\S'
+$packageEnv = Join-Path $PackageDir ".env"
+$hasKey = (Test-Path $envFile) -and (Select-String -Path $envFile -Pattern $keyPattern -Quiet)
+if ($packageEnv -ne $envFile -and (Test-Path $packageEnv) -and -not $hasKey) {
+    Copy-Item $packageEnv $envFile -Force
+    Write-Host "Using the .env from the package."
+} elseif (-not (Test-Path $envFile)) {
+    Copy-Item (Join-Path $InstallDir ".env.example") $envFile
+    Write-Host "Created $envFile from .env.example."
+}
+# The model folder belongs to this install, whatever the .env came with.
+$modelDir = Join-Path $InstallDir "insightface"
+$envLines = Get-Content $envFile
+if (-not ($envLines -match '^FACE_MODEL_DIR=\s*\S')) {
+    $envLines = @($envLines | Where-Object { $_ -notmatch '^FACE_MODEL_DIR=' }) + "FACE_MODEL_DIR=$modelDir"
+    Set-Content -Path $envFile -Value $envLines -Encoding utf8
+    Write-Host "Set FACE_MODEL_DIR=$modelDir in $envFile."
 }
 # Only administrators and SYSTEM may read .env - it holds the API key.
 icacls $envFile /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" | Out-Null

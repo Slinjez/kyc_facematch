@@ -26,7 +26,7 @@ face-service/
   deploy/linux/face-service.service
 ```
 
-There is no `.env` in the package. You create it on each server, because it holds the API key.
+Usually there is no `.env` in the package: you create it on each server, because it holds the API key. A package whose name ends in `-with-env` already contains a `.env` with the key set (built with `build.ps1 -IncludeEnv`). The installer uses it unless the server already has a `.env` with a key. Send that package only to the person installing it, and delete it once the install is done.
 
 ## Before you start
 
@@ -58,10 +58,11 @@ cd C:\Temp\face-service-pkg\face-service
 powershell -ExecutionPolicy Bypass -File .\deploy\windows\install-service.ps1
 ```
 
-You can pass these options (the defaults are shown):
+The installer finds Python 3.14 (64-bit) by itself. You can pass these options:
 
 ```powershell
--InstallDir D:\face-service  -Python "C:\Program Files\Python314\python.exe"
+-InstallDir D:\face-service        # the default
+-Python "C:\Python314\python.exe"  # only to pick a specific Python
 ```
 
 The installer:
